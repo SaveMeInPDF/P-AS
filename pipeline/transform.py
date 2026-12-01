@@ -6,8 +6,8 @@ from .storage import CsvStore
 
 REQUIRED_REF_COLS = ["ticker", "name", "country", "region", "exchange", "sector",
                      "currency", "instrument_type"]
-PRICE_COLUMNS = ["ticker", "date", "open", "high", "low", "close", "adj_close", "volume",
-                 "_load_id"]
+PRICE_VALUES = ("open", "high", "low", "close", "adj_close", "volume")
+PRICE_COLUMNS = ["ticker", "date", *PRICE_VALUES, "_load_id"]
 PRICE_RAW_COLUMNS = PRICE_COLUMNS + ["_loaded_at"]
 
 
@@ -35,7 +35,7 @@ def build_staging(store: CsvStore) -> None:
     companies["ticker"] = companies["ticker"].astype(str).str.strip().str.upper()
     prices["ticker"] = prices["ticker"].astype(str).str.strip().str.upper()
     prices["date"] = pd.to_datetime(prices["date"], errors="coerce")
-    for column in ("open", "high", "low", "close", "adj_close", "volume"):
+    for column in PRICE_VALUES:
         prices[column] = _numeric(prices, column)
 
     known = prices["ticker"].isin(companies["ticker"])
@@ -90,6 +90,8 @@ def build_marts(store: CsvStore, cfg: dict) -> None:
 
     prices = store.read_table("stg.prices")
     prices["date"] = pd.to_datetime(prices["date"], errors="coerce")
+    for column in PRICE_VALUES:
+        prices[column] = _numeric(prices, column)
     prices = prices.sort_values(["ticker", "date"]).reset_index(drop=True)
     macro = store.read_table("stg.macro")
     macro["date"] = pd.to_datetime(macro["date"], errors="coerce")

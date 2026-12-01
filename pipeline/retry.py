@@ -1,7 +1,9 @@
 """Повторы с экспоненциальной задержкой; отдельная пауза при ограничении частоты запросов."""
+import logging
 import time
 
 RATE_LIMIT_MARKERS = ("too many requests", "rate limit", "ratelimit", "429")
+logger = logging.getLogger(__name__)
 
 
 class RetryExhausted(Exception):
@@ -29,5 +31,7 @@ def call_with_retry(fn, retry_cfg: dict, sleep=time.sleep):
                 break
             delay = (retry_cfg["rate_limit_delay_sec"] if is_rate_limit(exc)
                      else retry_cfg["base_delay_sec"] * 2 ** (n - 1))
+            logger.info("  attempt %d/%d failed (%s), retrying in %g s",
+                        n, attempts, type(exc).__name__, delay)
             sleep(delay)
     raise RetryExhausted(last, attempts)

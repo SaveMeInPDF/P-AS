@@ -1,4 +1,5 @@
 """Incremental, idempotent source loading with retries and a CSV load log."""
+import logging
 import time
 import uuid
 from dataclasses import dataclass
@@ -9,6 +10,9 @@ import pandas as pd
 from .retry import RetryExhausted, call_with_retry
 from .sources import fred_macro, yfinance_news, yfinance_prices
 from .storage import CsvStore
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -105,6 +109,10 @@ def load_entity(store: CsvStore, source: str, entity: str, cfg: dict, run_id: st
         "error_message": error or "",
     })
     _log(store, row)
+    if error:
+        logger.warning("  %s after %d attempts (%s)", status, attempts, error)
+    else:
+        logger.info("  %s after %d attempts (%d fetched, %d new)", status, attempts, fetched, inserted)
     return status
 
 
@@ -120,7 +128,9 @@ def run_load(store: CsvStore, cfg: dict, tickers: list, sources=None,
     run_id = uuid.uuid4().hex[:12]
     summary = {"run_id": run_id, "success": 0, "no_new_data": 0, "failed": 0}
     for source in (sources or [s for s in SPECS if cfg["sources"][s]["enabled"]]):
-        for entity in entities_for(source, cfg, tickers):
+        entities = entities_for(source, cfg, tickers)
+        for index, entity in enumerate(entities, start=1):
+            logger.info("load [%d/%d] %s %s", index, len(entities), source, entity)
             status = load_entity(store, source, entity, cfg, run_id, full_refresh, sleep)
             summary[status] += 1
             sleep(cfg["load"]["pause_between_requests_sec"])

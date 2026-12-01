@@ -1,9 +1,10 @@
 """Interactive browser dashboards backed by the CSV marts."""
-from pathlib import Path
-
 import pandas as pd
 import streamlit as st
 
+from forecast.features import VOTERS
+from forecast.service import TABLE
+from forecast.short_service import SHORT_TABLE
 from pipeline.config import load_config, resolve
 from pipeline.storage import CsvStore
 
@@ -34,13 +35,97 @@ def _read_marts():
     monitor["alert_level"] = monitor["alert_level"].astype(str).str.lower()
     prices["date"] = pd.to_datetime(prices["date"], errors="coerce")
     news["pub_date"] = pd.to_datetime(news["pub_date"], errors="coerce")
-    return store.directory, monitor, prices, news
+    return store, monitor, prices, news
+
+
+def _show_forecasts(store, filtered):
+    st.subheader("Next-session price direction")
+    st.caption("Each model votes on whether the next adjusted close will be higher. Three of five votes decide.")
+    if not store.path(TABLE).exists():
+        st.info("Run the training notebook or use `python -m pipeline forecast` with a trained bundle.")
+        return
+    forecasts = store.read_table(TABLE, dtype={"ticker": str})
+    forecasts["as_of_date"] = pd.to_datetime(forecasts["as_of_date"])
+    current = filtered[["ticker", "as_of_date"]].merge(forecasts, on=["ticker", "as_of_date"])
+    if current.empty:
+        st.info("No current forecasts for this selection. Each ticker needs 21 closes and a trained bundle.")
+        return
+    current = current.sort_values("ticker")
+    for column in (*VOTERS, "direction"):
+        current[column] = current[column].map({"up": "Rise", "flat_or_down": "Flat or down"})
+    st.dataframe(
+        current[["ticker", "as_of_date", "direction", "up_votes", *VOTERS]],
+        hide_index=True, width="stretch",
+        column_config={
+            "ticker": "Ticker", "as_of_date": st.column_config.DateColumn("Last close"),
+            "direction": "Majority", "up_votes": "Votes for rise (of 5)", "lstm": "LSTM",
+            "cnn": "1D CNN", "mlp": "MLP", "neural_boost": "Neural boosting",
+            "polynomial": "Quadratic polynomial",
+        },
+    )
+    st.caption(f"Training data through {current['trained_through'].iloc[0]}.")
+
+
+def _show_short_forecasts(store, filtered):
+    st.subheader("Short forecast")
+    if not store.path(SHORT_TABLE).exists():
+        st.info("Run the short training notebook or use `python -m pipeline forecast --short` with a trained bundle.")
+        return
+    try:
+        forecasts = store.read_table(SHORT_TABLE, dtype=str)
+    except ValueError as exc:
+        st.info("Refresh this forecast table with `python -m pipeline forecast --short`.")
+        st.caption(str(exc))
+        return
+    current = forecasts.loc[forecasts["ticker"].isin(filtered["ticker"])].copy()
+    if current.empty:
+        st.info("No short forecasts for this selection. The model covers stocks with 21 completed daily closes.")
+        return
+    current["as_of_date"] = pd.to_datetime(current["as_of_date"])
+    current["drop_votes"] = pd.to_numeric(current["drop_votes"])
+    current = current.sort_values(["drop_votes", "ticker"], ascending=[False, True])
+    horizon = int(current["horizon_sessions"].iloc[0])
+    min_drop = float(current["min_drop"].iloc[0])
+    st.caption(
+        f"Target: a drop of at least {min_drop:.1%} from the next session’s open "
+        f"to the close of session {horizon}. A majority needs three of five votes."
+    )
+    screen_min_votes = current["screen_min_votes"].iloc[0]
+    calibrated_through = current["calibrated_through"].iloc[0]
+    if screen_min_votes:
+        st.caption(f"The calibrated screen requires {int(screen_min_votes)} votes.")
+    elif calibrated_through:
+        st.caption("The calibration period yielded no qualifying vote threshold.")
+    else:
+        st.caption("Run the current short training notebook to calibrate a screen threshold.")
+    current["screen_signal"] = current["screen_signal"].str.lower().map(
+        {"true": "Selected", "false": "—"}
+    )
+    current["drop_signal"] = current["drop_signal"].str.lower().map(
+        {"true": "Target drop", "false": "No target drop"}
+    )
+    for model in VOTERS:
+        current[model] = current[model].map({"1": "Target drop", "0": "No target drop"})
+    st.dataframe(
+        current[["ticker", "as_of_date", "drop_signal", "drop_votes", "screen_signal", *VOTERS]],
+        hide_index=True, width="stretch",
+        column_config={
+            "ticker": "Ticker", "as_of_date": st.column_config.DateColumn("Signal close"),
+            "drop_signal": "Majority", "drop_votes": "Votes for drop (of 5)",
+            "screen_signal": "Calibrated screen", "lstm": "LSTM",
+            "cnn": "1D CNN", "mlp": "MLP", "neural_boost": "Neural boosting",
+            "polynomial": "Quadratic polynomial",
+        },
+    )
+    training_date = current["trained_through"].iloc[0]
+    calibration_note = f" · Calibration through {calibrated_through}" if calibrated_through else ""
+    st.caption(f"Training data through {training_date}{calibration_note}.")
 
 
 @st.fragment(run_every="60s")
 def dashboard():
-    data_dir, monitor, prices, news = _read_marts()
-    st.caption(f"CSV source: `{Path(data_dir)}` · automatically refreshed every 60 seconds")
+    store, monitor, prices, news = _read_marts()
+    st.caption(f"CSV source: `{store.directory}` · automatically refreshed every 60 seconds")
     if monitor.empty:
         st.warning("The drawdown monitor is empty. Run the pipeline to load and transform data.")
         return
@@ -66,7 +151,13 @@ def dashboard():
     metrics[2].metric("Red alerts", int(red_alerts.sum()))
     metrics[3].metric("Latest data", latest.strftime("%Y-%m-%d") if pd.notna(latest) else "N/A")
 
-    overview_tab, prices_tab, news_tab = st.tabs(["Drawdown monitor", "Price history", "News"])
+    overview_tab, prices_tab, short_tab, forecast_tab, news_tab = st.tabs(
+        ["Drawdown monitor", "Price history", "Short forecast", "Forecast", "News"]
+    )
+    with short_tab:
+        _show_short_forecasts(store, filtered)
+    with forecast_tab:
+        _show_forecasts(store, filtered)
     with overview_tab:
         st.subheader("Latest company status")
         visible = filtered.sort_values(
@@ -137,5 +228,5 @@ def dashboard():
 
 
 st.title("Stock drawdown dashboard")
-st.write("Explore the latest drawdown alerts, price history, and market news.")
+st.write("Explore drawdown alerts, price history, short forecasts, and market news.")
 dashboard()

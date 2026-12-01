@@ -1,6 +1,15 @@
 storage:
   directory: data                    # папка с CSV по слоям; можно переопределить: PAS_DATA_DIR
 
+forecast:
+  bundle: models/direction.zip       # веса из ноутбука, путь относительно корня проекта
+
+short_forecast:
+  bundle: models/short_v2.zip
+  horizon_sessions: 5
+  min_drop: 0.01                     # снижение от цены следующего открытия до закрытия выхода
+  round_trip_cost: 0.003             # условные суммарные издержки на сделку для проверки
+
 reference:
   companies: data/reference/companies.csv   # справочник инструментов = список тикеров для загрузки
 

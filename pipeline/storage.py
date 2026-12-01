@@ -31,6 +31,12 @@ TABLE_COLUMNS = {
                               "ma_50", "vol_20", "drawdown_252", "volume_z20", "vix", "us10y"],
     "mart.fact_news": ["ticker", "link", "news_id", "pub_date", "title", "content", "publisher",
                        "country", "region", "sector"],
+    "mart.mart_price_direction": ["ticker", "as_of_date", "trained_through", "lstm", "cnn",
+                                  "mlp", "neural_boost", "polynomial", "up_votes", "direction"],
+    "mart.mart_short_forecast": ["ticker", "as_of_date", "trained_through", "horizon_sessions",
+                                 "min_drop", "lstm", "cnn", "mlp", "neural_boost", "polynomial",
+                                 "drop_votes", "drop_signal", "screen_signal", "screen_min_votes",
+                                 "calibrated_through"],
     "mart.mart_drawdown_monitor": ["ticker", "name", "country", "region", "exchange", "sector",
                                    "currency", "instrument_type", "as_of_date", "adj_close",
                                    "ret_1d", "ret_5d", "ret_20d", "drawdown_252", "vol_20",
@@ -60,7 +66,7 @@ class CsvStore:
         path = self.path(table)
         if not path.exists():
             raise FileNotFoundError(f"CSV table is not initialized: {path}")
-        df = pd.read_csv(path, keep_default_na=False, dtype=dtype)
+        df = pd.read_csv(path, keep_default_na=False, dtype=dtype, low_memory=False)
         expected = TABLE_COLUMNS[table]
         missing = [column for column in expected if column not in df.columns]
         if missing:

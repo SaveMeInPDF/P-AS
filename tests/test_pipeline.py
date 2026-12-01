@@ -117,3 +117,25 @@ def test_incremental_and_idempotent(monkeypatch, tmp_path):
     assert pd.isna(pd.to_numeric(fact.iloc[0]["ret_5d"], errors="coerce"))
     assert float(fact.iloc[5]["ret_5d"]) == pytest.approx(0.05)
     assert not store.read_table("meta.load_log")["status"].eq("failed").any()
+
+
+def test_transform_handles_missing_values_in_price_csv(tmp_path):
+    from pipeline.config import load_config
+    from pipeline.transform import run_transform
+
+    cfg = load_config()
+    store = CsvStore(tmp_path)
+    store.initialize()
+    prices = _fake_prices("AAPL", None, None, cfg)
+    prices.loc[0, ["close", "adj_close"]] = None
+    prices.loc[1, "volume"] = None
+    store.write_table("raw.prices", prices)
+
+    run_transform(store, cfg)
+
+    rejected = store.read_table("stg.prices_rejected")
+    assert rejected["reason"].tolist() == ["null_price"]
+    fact = store.read_table("mart.fact_price_daily", dtype=str)
+    assert len(fact) == len(prices) - 1
+    assert fact["volume"].iloc[0] == ""
+    assert float(fact["ret_1d"].iloc[1]) == pytest.approx(10.2 / 10.1 - 1)

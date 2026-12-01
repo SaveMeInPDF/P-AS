@@ -4,3 +4,5 @@ requests>=2.31
 yfinance>=0.2.50
 pytest>=8.0
 streamlit>=1.50
+numpy>=1.26
+torch>=2.6,<3
